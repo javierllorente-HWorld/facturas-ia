@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Facturas con IA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mute:light-dark(#61646b,#a2a5ab);--line:light-dark(#e5e5e5,#2a2a2a);--red:light-dark(#e4002b,#ff4d6a);--soft:light-dark(#f5f5f5,#181818);--ok:light-dark(#1d7a46,#5fd39a);--warn:light-dark(#b86e00,#ffb547)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif}
+.band{padding:clamp(20px,4vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header{border-top:10px solid var(--ink)}
+h1{font:800 clamp(32px,5vw,52px)/1.05 Archivo,sans-serif;font-stretch:112%;margin:0}
+h2{font-size:20px;margin:0 0 12px}
+.lead{color:var(--mute);margin:8px 0 0;max-width:60ch}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:32px;margin-top:28px}
+@media(max-width:820px){.top{grid-template-columns:minmax(0,1fr)}}
+.drop{border:2.5px dashed var(--ink);border-radius:14px;padding:28px 20px;text-align:center;cursor:pointer;background:var(--soft);min-height:220px;display:grid;place-items:center}
+.drop.on{border-color:var(--red);background:color-mix(in srgb,var(--red) 8%,var(--soft))}
+.drop b{font-size:20px;display:block}
+.drop small{color:var(--mute);display:block;margin-top:4px}
+.btn{font:700 15px Archivo,sans-serif;background:var(--ink);color:var(--bg);border:0;border-radius:999px;padding:12px 20px;min-height:44px;cursor:pointer;margin-top:12px}
+.btn.s{background:transparent;color:var(--ink);border:1.5px solid var(--line);padding:6px 12px;min-height:36px;font-size:13px;margin:0}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.res{margin-top:14px;border-left:4px solid var(--ok);background:var(--soft);padding:12px 14px;border-radius:0 10px 10px 0;font-size:15px}
+.res.err{border-color:var(--red)}
+.res dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:6px 0 0}.res dt{color:var(--mute)}.res dd{margin:0}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 24px}
+.kpi b{display:block;font:800 clamp(30px,4vw,44px)/1.05 Archivo,sans-serif;font-stretch:112%;font-variant-numeric:tabular-nums}
+.kpi span{color:var(--mute);font-size:14px}
+.kpi.hl b{color:var(--red)}
+.mid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;border-top:3px solid var(--ink);padding-top:20px}
+@media(max-width:820px){.mid{grid-template-columns:minmax(0,1fr)}}
+.due{list-style:none;margin:0;padding:0}
+.due li{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.due em{font-style:normal;font-size:13px;font-weight:700}
+.bar{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:8px;font-size:14px}
+.bar i{display:block;height:14px;background:var(--ink);border-radius:3px}
+.tw{overflow-x:auto;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;color:var(--mute);font-weight:500;border-bottom:2px solid var(--ink);padding:8px 6px}
+td{border-bottom:1px solid var(--line);padding:9px 6px;vertical-align:middle}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.Pagada{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.Pendiente{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.Revisar{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
+.note{font-size:13px;color:var(--mute)}
+#login{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;z-index:9;padding:16px}
+#login form{width:min(360px,100%)}#login input{width:100%;font:16px Archivo,sans-serif;padding:12px 14px;border:2px solid var(--ink);border-radius:10px;background:var(--bg);color:var(--ink);margin-top:8px}
+#login .btn{width:100%}
+@media(max-width:600px){thead{display:none}tr{display:grid;padding:10px 0;border-bottom:1px solid var(--line)}td{border:0;padding:2px 0;text-align:left!important}td::before{content:attr(data-l)': ';color:var(--mute)}}
+</style>
+</head>
+<body>
+<div id="login" hidden><form id="lf"><h2>Facturas con IA</h2><p class="note">Ingresá la contraseña para entrar.</p>
+  <input type="password" id="clave" autocomplete="current-password" aria-label="Contraseña" placeholder="Contraseña" required>
+  <button class="btn">Entrar</button><p class="note" id="lerr"></p></form></div>
+<header class="band"><div class="wrap">
+  <h1>Facturas que se cargan solas</h1>
+  <p class="lead">Subí la foto o el PDF de una factura. La IA lee proveedor, montos y vencimiento, y lo agrega a tu Google Sheet.</p>
+  <p class="note" id="demo" hidden>Modo ejemplo: el servidor no está corriendo, así que ves datos de muestra.</p>
+
+  <div class="top">
+    <div>
+      <label class="drop" id="drop" for="file">
+        <div><b>Arrastrá una factura acá</b><small>PDF, JPG o PNG · hasta 4 MB</small><br><span class="btn">Elegir archivo</span></div>
+      </label>
+      <input type="file" id="file" accept="application/pdf,image/*" hidden multiple>
+      <div id="res"></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+  </div>
+</div></header>
+
+<main class="band" style="padding-top:0"><div class="wrap">
+  <div class="mid">
+    <section><h2>Vence pronto</h2><ul class="due" id="due"></ul></section>
+    <section><h2>Pendiente por categoría</h2><div id="cats"></div></section>
+  </div>
+  <section style="margin-top:36px"><h2>Todas las facturas</h2>
+    <div class="tw"><table><thead><tr><th>Proveedor</th><th>Número</th><th>Categoría</th><th>Vence</th><th style="text-align:right">Total</th><th>Estado</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+</div></main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const plata=(n,m='ARS')=>(m==='USD'?'US$ ':'$ ')+Number(n||0).toLocaleString('es-AR',{maximumFractionDigits:0});
+const hoy=new Date();hoy.setHours(0,0,0,0);
+const dias=f=>{if(!f)return null;const[y,m,d]=String(f).split('-').map(Number);return Math.round((new Date(y,m-1,d)-hoy)/864e5)};
+const fFecha=f=>{if(!f)return '—';const[y,m,d]=String(f).split('-');return `${d}/${m}`};
+const iso=n=>{const d=new Date(hoy);d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const MUESTRA=[
+ ['Distribuidora Sur SA','0003-00012345','Mercadería',iso(2),412500,'Pendiente'],
+ ['Energía del Litoral','0012-00881234','Servicios',iso(-3),58900,'Pendiente'],
+ ['Inmobiliaria Rivas','0001-00000412','Alquiler',iso(5),650000,'Pendiente'],
+ ['Envíos Rápidos SRL','0045-00231190','Logística',iso(12),37800,'Revisar'],
+ ['Software Gestión Pyme','—','Software',iso(9),21300,'Pendiente'],
+ ['Mayorista Del Plata','0002-00004410','Mercadería',iso(-10),289000,'Pagada']
+].map(([p,n,c,v,t,e],i)=>({fila:i+2,Proveedor:p,'Número':n,'Categoría':c,Vencimiento:v,Total:t,Moneda:'ARS',Estado:e}));
+let datos=[],demo=false,clave='';
+try{clave=localStorage.getItem('clave')||''}catch{}
+const api=(url,opt={})=>fetch(url,{...opt,headers:{...(opt.headers||{}),'x-clave':clave}});
+function pedirClave(msg=''){$('login').hidden=false;$('lerr').textContent=msg;$('clave').focus()}
+$('lf').onsubmit=async e=>{e.preventDefault();clave=$('clave').value;
+  const r=await api('/api/ping').catch(()=>null);
+  if(r&&r.status===401)return pedirClave('Contraseña incorrecta');
+  try{localStorage.setItem('clave',clave)}catch{}
+  $('login').hidden=true;cargar()};
+
+async function cargar(){
+  let r=null;
+  try{r=await api('/api/facturas')}catch{}
+  if(r&&r.status===401)return pedirClave(clave?'Contraseña incorrecta':'');
+  if(r&&r.ok){datos=await r.json();demo=false}
+  else{datos=MUESTRA;demo=true;if(r)$('demo').textContent='No pude leer la planilla ('+r.status+'). Te muestro datos de ejemplo.'}
+  $('demo').hidden=!demo;pintar();
+}
+function pintar(){
+  const pend=datos.filter(f=>f.Estado!=='Pagada'&&f.Moneda!=='USD');
+  const total=pend.reduce((a,f)=>a+Number(f.Total||0),0);
+  const semana=pend.filter(f=>{const d=dias(f.Vencimiento);return d!==null&&d>=0&&d<=7});
+  const vencidas=pend.filter(f=>{const d=dias(f.Vencimiento);return d!==null&&d<0});
+  $('kpis').innerHTML=[[plata(total),'pendiente de pago'],[plata(semana.reduce((a,f)=>a+Number(f.Total||0),0)),`vence en 7 días (${semana.length})`,1],[vencidas.length,'facturas vencidas',vencidas.length>0],[datos.length,'cargadas en total']]
+    .map(([v,l,h])=>`<div class="kpi${h?' hl':''}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  const prox=[...pend].filter(f=>f.Vencimiento).sort((a,b)=>String(a.Vencimiento).localeCompare(String(b.Vencimiento))).slice(0,5);
+  $('due').innerHTML=prox.length?prox.map(f=>{const d=dias(f.Vencimiento);const t=d<0?`vencida hace ${-d} d`:d===0?'vence hoy':`en ${d} días`;
+    return `<li><span>${esc(f.Proveedor)} · ${plata(f.Total,f.Moneda)}</span><em style="color:${d<=2?'var(--red)':'var(--mute)'}">${t}</em></li>`}).join(''):'<li>Nada pendiente 🎉</li>';
+  const cat={};pend.forEach(f=>cat[f['Categoría']]=(cat[f['Categoría']]||0)+Number(f.Total||0));
+  const max=Math.max(1,...Object.values(cat));
+  $('cats').innerHTML=Object.entries(cat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<div class="bar"><span>${esc(c)}</span><i style="width:${v/max*100}%"></i><span>${plata(v)}</span></div>`).join('')||'<p class="note">Sin datos todavía.</p>';
+  $('rows').innerHTML=[...datos].reverse().map(f=>`<tr><td data-l="Proveedor"><b>${esc(f.Proveedor)}</b></td><td data-l="Número">${esc(f['Número']||'—')}</td><td data-l="Categoría">${esc(f['Categoría'])}</td><td data-l="Vence">${fFecha(f.Vencimiento)}</td><td class="n" data-l="Total">${plata(f.Total,f.Moneda)}</td><td data-l="Estado"><span class="tag ${esc(f.Estado)}">${esc(f.Estado)}</span></td><td>${f.Estado!=='Pagada'?`<button class="btn s" data-f="${f.fila}">Marcar pagada</button>`:''}</td></tr>`).join('');
+}
+$('rows').onclick=async e=>{const b=e.target.closest('[data-f]');if(!b)return;const fila=+b.dataset.f;
+  b.disabled=true;b.textContent='…';
+  if(!demo){const r=await api(`/api/facturas/${fila}/estado`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({estado:'Pagada'})});if(!r.ok){b.textContent='Error';return}}
+  datos.find(f=>f.fila===fila).Estado='Pagada';pintar()};
+
+async function subir(files){
+  for(const file of files){
+    $('res').innerHTML=`<div class="res">Leyendo <b>${esc(file.name)}</b>…</div>`;
+    if(file.size>4*1024*1024){$('res').innerHTML='<div class="res err">El archivo pesa más de 4 MB. Probá con una foto más chica.</div>';continue}
+    const fd=new FormData();fd.append('archivo',file);
+    try{const r=await api('/api/facturas',{method:'POST',body:fd});const j=await r.json();if(!r.ok)throw new Error(j.error);
+      const f=j.factura;
+      $('res').innerHTML=`<div class="res"><b>Cargada en la planilla ✓</b><dl><dt>Proveedor</dt><dd>${esc(f.proveedor)}</dd><dt>Total</dt><dd>${plata(f.total,f.moneda)}</dd><dt>Vence</dt><dd>${esc(f.vencimiento||'no figura')}</dd><dt>Categoría</dt><dd>${esc(f.categoria)}</dd>${f.dudas?`<dt>Revisar</dt><dd>${esc(f.dudas)}</dd>`:''}</dl></div>`;
+      await cargar();
+    }catch(err){$('res').innerHTML=`<div class="res err">No pude leerla: ${esc(err.message)}</div>`}
+  }
+}
+const d=$('drop');
+$('file').onchange=e=>subir(e.target.files);
+['dragenter','dragover'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.add('on')}));
+['dragleave','drop'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.remove('on')}));
+d.addEventListener('drop',e=>subir(e.dataTransfer.files));
+cargar();
+}
+</script>
+</body>
+</html>

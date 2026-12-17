@@ -1,0 +1,136 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import express from 'express';
+import multer from 'multer';
+import Anthropic from '@anthropic-ai/sdk';
+import { google } from 'googleapis';
+
+// ---------- Google Sheets ----------
+// Acepta credenciales-google.json o credencial-google.json
+// En Vercel: pegá el contenido del JSON en la variable GOOGLE_CREDENTIALS_JSON
+const credentials = process.env.GOOGLE_CREDENTIALS_JSON ? JSON.parse(process.env.GOOGLE_CREDENTIALS_JSON) : undefined;
+const keyFile = credentials ? undefined : [process.env.GOOGLE_CREDENTIALS_FILE, './credenciales-google.json', './credencial-google.json']
+  .find((f) => f && fs.existsSync(f));
+const auth = new google.auth.GoogleAuth({ credentials, keyFile, scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
+const sheets = google.sheets({ version: 'v4', auth });
+const SHEET_ID = process.env.SHEET_ID;
+const HOJA = 'Facturas';
+const COLS = ['Cargada', 'Proveedor', 'CUIT', 'Tipo', 'Número', 'Emisión', 'Vencimiento', 'Neto', 'IVA', 'Total', 'Moneda', 'Categoría', 'Estado', 'Archivo'];
+
+async function prepararHoja() {
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: SHEET_ID });
+  if (!meta.data.sheets.some((s) => s.properties.title === HOJA)) {
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: SHEET_ID,
+      requestBody: { requests: [{ addSheet: { properties: { title: HOJA } } }] } });
+  }
+  const r = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${HOJA}!A1:N1` });
+  if (!r.data.values?.length) {
+    await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `${HOJA}!A1`,
+      valueInputOption: 'RAW', requestBody: { values: [COLS] } });
+  }
+}
+
+let lista;
+const hojaLista = () => (lista ??= prepararHoja().catch((e) => { lista = null; throw e; }));
+
+async function leerFacturas() {
+  await hojaLista();
+  const r = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${HOJA}!A2:N`, valueRenderOption: 'UNFORMATTED_VALUE' });
+  return (r.data.values || []).map((v, i) => {
+    const o = { fila: i + 2 };
+    COLS.forEach((c, j) => (o[c] = v[j] ?? ''));
+    return o;
+  });
+}
+
+// ---------- Claude: leer la factura ----------
+const claude = new Anthropic();
+const CATEGORIAS = ['Mercadería', 'Servicios', 'Alquiler', 'Impuestos', 'Sueldos', 'Logística', 'Software', 'Otros'];
+const HERRAMIENTA = {
+  name: 'guardar_factura',
+  description: 'Guarda los datos leídos de la factura o comprobante.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      proveedor: { type: 'string', description: 'Razón social de quien emite' },
+      cuit: { type: 'string', description: 'CUIT del emisor, o vacío' },
+      tipo: { type: 'string', description: 'Factura A, B, C, ticket, recibo, etc.' },
+      numero: { type: 'string', description: 'Punto de venta y número, ej. 0003-00012345' },
+      fecha_emision: { type: 'string', description: 'YYYY-MM-DD' },
+      vencimiento: { type: 'string', description: 'YYYY-MM-DD. Si no figura, vacío' },
+      neto: { type: 'number' },
+      iva: { type: 'number' },
+      total: { type: 'number' },
+      moneda: { type: 'string', enum: ['ARS', 'USD', 'EUR', 'Otra'] },
+      categoria: { type: 'string', enum: CATEGORIAS },
+      dudas: { type: 'string', description: 'Qué dato no se leía bien, o vacío' },
+    },
+    required: ['proveedor', 'total', 'moneda', 'categoria', 'fecha_emision'],
+  },
+};
+
+async function leerFactura(file) {
+  const data = file.buffer.toString('base64');
+  const esPdf = file.mimetype === 'application/pdf';
+  const adjunto = esPdf
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
+    : { type: 'image', source: { type: 'base64', media_type: file.mimetype, data } };
+  const r = await claude.messages.create({
+    model: process.env.CLAUDE_MODEL || 'claude-haiku-5-5',
+    max_tokens: 1000,
+    tools: [HERRAMIENTA],
+    tool_choice: { type: 'tool', name: 'guardar_factura' },
+    messages: [{ role: 'user', content: [adjunto, { type: 'text', text:
+      'Leé este comprobante (probablemente argentino) y guardá sus datos. Los montos van como número sin símbolos ni separadores de miles. No inventes datos: si algo no se ve, dejalo vacío y anotalo en "dudas".' }] }],
+  });
+  return r.content.find((b) => b.type === 'tool_use').input;
+}
+
+// ---------- Web ----------
+const app = express();
+const subir = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024 } }); // Vercel acepta hasta ~4,5 MB
+const TIPOS = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+app.use(express.json());
+app.use(express.static('public'));
+
+// Contraseña: todas las rutas /api piden el header x-clave
+const CLAVE = process.env.APP_PASSWORD || '';
+const iguales = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+app.use('/api', (req, res, next) => {
+  if (!CLAVE) return res.status(500).json({ error: 'Falta configurar APP_PASSWORD' });
+  if (!iguales(String(req.get('x-clave') || ''), CLAVE)) return res.status(401).json({ error: 'Contraseña incorrecta' });
+  next();
+});
+app.get('/api/ping', (_, res) => res.json({ ok: true }));
+
+app.get('/api/facturas', async (_, res) => {
+  try { res.json(await leerFacturas()); } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/facturas', subir.single('archivo'), async (req, res) => {
+  try {
+    if (!req.file || !TIPOS.includes(req.file.mimetype)) return res.status(400).json({ error: 'Subí un PDF o una foto (JPG/PNG) de hasta 4 MB' });
+    await hojaLista();
+    const f = await leerFactura(req.file);
+    const fila = [new Date().toISOString().slice(0, 10), f.proveedor, f.cuit || '', f.tipo || '', f.numero || '',
+      f.fecha_emision || '', f.vencimiento || '', f.neto ?? '', f.iva ?? '', f.total, f.moneda, f.categoria,
+      f.dudas ? 'Revisar' : 'Pendiente', req.file.originalname];
+    await sheets.spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: `${HOJA}!A1`,
+      valueInputOption: 'RAW', requestBody: { values: [fila] } });
+    res.json({ ok: true, factura: f });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/facturas/:fila/estado', async (req, res) => {
+  try {
+    const fila = Number(req.params.fila);
+    const estado = ['Pagada', 'Pendiente', 'Revisar'].includes(req.body.estado) ? req.body.estado : 'Pagada';
+    if (!(fila >= 2)) return res.status(400).json({ error: 'Fila inválida' });
+    await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `${HOJA}!M${fila}`,
+      valueInputOption: 'RAW', requestBody: { values: [[estado]] } });
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+export default app;

@@ -1,0 +1,5 @@
+node_modules
+.env
+credencial*.json
+*.json.bak
+.vercel
