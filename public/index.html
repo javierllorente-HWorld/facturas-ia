@@ -67,7 +67,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <header class="band"><div class="wrap">
   <h1>Facturas que se cargan solas</h1>
   <p class="lead">Subí la foto o el PDF de una factura. La IA lee proveedor, montos y vencimiento, y lo agrega a tu Google Sheet.</p>
-  <div class="acc"><a class="btn" id="hoja" href="#" target="_blank" rel="noopener" hidden>Abrir planilla ↗</a><button class="btn alt" id="wa" type="button" hidden>Mandarme el aviso</button></div>
+  <div class="acc"><a class="btn" id="hoja" href="#" target="_blank" rel="noopener" hidden>Abrir planilla ↗</a><button class="btn alt" id="wa" type="button" hidden>Mandarme el aviso</button><button class="btn alt" id="tg" type="button" hidden>Conectar bot de Telegram</button></div>
   <p class="note" id="wamsg" aria-live="polite"></p>
   <p class="note" id="demo" hidden>Modo ejemplo: el servidor no está corriendo, así que ves datos de muestra.</p>
 
@@ -127,7 +127,7 @@ async function cargar(){
   if(r&&r.ok){datos=await r.json();demo=false}
   else{datos=MUESTRA;demo=true;if(r)$('demo').textContent='No pude leer la planilla ('+r.status+'). Te muestro datos de ejemplo.'}
   $('demo').hidden=!demo;pintar();
-  if(!demo)api('/api/config').then(r=>r.ok&&r.json()).then(c=>{if(c&&c.planilla){$('hoja').href=c.planilla;$('hoja').hidden=false};$('wa').hidden=false}).catch(()=>{});
+  if(!demo)api('/api/config').then(r=>r.ok&&r.json()).then(c=>{if(c&&c.planilla){$('hoja').href=c.planilla;$('hoja').hidden=false};$('wa').hidden=false;$('tg').hidden=false}).catch(()=>{});
 }
 function pintar(){
   const pend=datos.filter(f=>f.Estado!=='Pagada'&&f.Moneda!=='USD');
@@ -148,6 +148,11 @@ $('wa').onclick=async()=>{const b=$('wa');b.disabled=true;$('wamsg').textContent
   try{const r=await api('/api/avisos',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error);
     $('wamsg').textContent=`Enviado por ${j.canal} ✓`+(j.canal==='Telegram'?`  (tu chat: ${j.chat})`:'')+'\n\n'+j.texto.replace(/\*/g,'')}
   catch(err){$('wamsg').textContent='No se pudo mandar: '+err.message}
+  b.disabled=false};
+$('tg').onclick=async()=>{const b=$('tg');b.disabled=true;$('wamsg').textContent='Conectando el bot…';
+  try{const r=await api('/api/telegram/conectar',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error);
+    $('wamsg').textContent='Bot conectado ✓ Mandale una foto de una factura por Telegram.'}
+  catch(err){$('wamsg').textContent='No se pudo conectar: '+err.message}
   b.disabled=false};
 $('rows').onclick=async e=>{const b=e.target.closest('[data-f]');if(!b)return;const fila=+b.dataset.f;
   b.disabled=true;b.textContent='…';

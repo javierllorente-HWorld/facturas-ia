@@ -102,6 +102,8 @@ app.use('/api', (req, res, next) => {
   // Vercel Cron llama a /api/avisos con "Authorization: Bearer CRON_SECRET"
   const cron = process.env.CRON_SECRET;
   if (cron && req.path === '/avisos' && iguales(String(req.get('authorization') || ''), `Bearer ${cron}`)) return next();
+  // Telegram llama a /api/telegram con el header secreto que le dimos al conectar el bot
+  if (cron && req.path === '/telegram' && iguales(String(req.get('x-telegram-bot-api-secret-token') || ''), cron)) return next();
   if (!CLAVE) return res.status(500).json({ error: 'Falta configurar APP_PASSWORD' });
   if (!iguales(String(req.get('x-clave') || ''), CLAVE)) return res.status(401).json({ error: 'Contraseña incorrecta' });
   next();
@@ -113,17 +115,21 @@ app.get('/api/facturas', async (_, res) => {
   try { res.json(await leerFacturas()); } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
+async function guardarFactura(file) {
+  await hojaLista();
+  const f = await leerFactura(file);
+  const fila = [new Date().toISOString().slice(0, 10), f.proveedor, f.cuit || '', f.tipo || '', f.numero || '',
+    f.fecha_emision || '', f.vencimiento || '', f.neto ?? '', f.iva ?? '', f.total, f.moneda, f.categoria,
+    f.dudas ? 'Revisar' : 'Pendiente', file.originalname];
+  await sheets.spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: `${HOJA}!A1`,
+    valueInputOption: 'RAW', requestBody: { values: [fila] } });
+  return f;
+}
+
 app.post('/api/facturas', subir.single('archivo'), async (req, res) => {
   try {
     if (!req.file || !TIPOS.includes(req.file.mimetype)) return res.status(400).json({ error: 'Subí un PDF o una foto (JPG/PNG) de hasta 4 MB' });
-    await hojaLista();
-    const f = await leerFactura(req.file);
-    const fila = [new Date().toISOString().slice(0, 10), f.proveedor, f.cuit || '', f.tipo || '', f.numero || '',
-      f.fecha_emision || '', f.vencimiento || '', f.neto ?? '', f.iva ?? '', f.total, f.moneda, f.categoria,
-      f.dudas ? 'Revisar' : 'Pendiente', req.file.originalname];
-    await sheets.spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: `${HOJA}!A1`,
-      valueInputOption: 'RAW', requestBody: { values: [fila] } });
-    res.json({ ok: true, factura: f });
+    res.json({ ok: true, factura: await guardarFactura(req.file) });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
@@ -225,6 +231,67 @@ app.all('/api/avisos', async (req, res) => {
     if (process.env.TELEGRAM_BOT_TOKEN) { chat = await mandarTelegram(aviso); canal = 'Telegram'; }
     else { await mandarWhatsApp(aviso); canal = 'WhatsApp'; }
     res.json({ ok: true, enviado: true, canal, chat, texto: aviso.texto });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// ---------- Bot de Telegram: mandás la foto y se carga ----------
+const AYUDA = 'Mandame una foto o un PDF de una factura y la cargo en la planilla 📄\nEscribí "vencimientos" para ver qué vence esta semana.';
+
+app.post('/api/telegram', async (req, res) => {
+  const m = req.body?.message;
+  const chat = m?.chat?.id;
+  try {
+    if (!m) return res.sendStatus(200);
+    // Solo responde a tu chat, para que nadie más gaste tu crédito
+    if (String(chat) !== String(process.env.TELEGRAM_CHAT_ID)) return res.sendStatus(200);
+    const responder = (text) => telegram('sendMessage', { chat_id: chat, text, parse_mode: 'HTML' });
+
+    let fileId, mimetype, nombre;
+    if (m.photo?.length) { fileId = m.photo[m.photo.length - 1].file_id; mimetype = 'image/jpeg'; nombre = 'foto-telegram.jpg'; }
+    else if (m.document) { fileId = m.document.file_id; mimetype = m.document.mime_type; nombre = m.document.file_name || 'archivo'; }
+
+    if (!fileId) {
+      const txt = (m.text || '').toLowerCase();
+      if (/venc|resumen|debo|pagar/.test(txt)) {
+        const aviso = armarAviso(await leerFacturas());
+        await responder(escHtml(aviso.texto).replace(/\*([^*\n]+)\*/g, '<b>$1</b>'));
+      } else await responder(escHtml(AYUDA));
+      return res.sendStatus(200);
+    }
+    if (!TIPOS.includes(mimetype)) { await responder('Solo leo fotos, imágenes o PDF.'); return res.sendStatus(200); }
+
+    await responder('Leyendo la factura… 🔎');
+    const info = await telegram('getFile', { file_id: fileId });
+    const r = await fetch(`https://api.telegram.org/file/bot${process.env.TELEGRAM_BOT_TOKEN}/${info.file_path}`);
+    if (!r.ok) throw new Error('No pude bajar el archivo de Telegram');
+    const f = await guardarFactura({ buffer: Buffer.from(await r.arrayBuffer()), mimetype, originalname: nombre });
+
+    const venc = f.vencimiento ? ddmm(f.vencimiento) : 'no figura';
+    await responder([
+      '✅ <b>Cargada en la planilla</b>',
+      `Proveedor: ${escHtml(f.proveedor || '?')}`,
+      `Total: ${f.moneda === 'USD' ? 'US' : ''}${pesos(f.total)}`,
+      `Vence: ${venc}`,
+      `Categoría: ${escHtml(f.categoria || '')}`,
+      f.dudas ? `⚠️ Revisar: ${escHtml(f.dudas)}` : '',
+    ].filter(Boolean).join('\n'));
+    res.sendStatus(200);
+  } catch (e) {
+    console.error(e);
+    if (chat) await telegram('sendMessage', { chat_id: chat, text: `No pude cargarla: ${e.message}` }).catch(() => {});
+    res.sendStatus(200); // 200 igual, así Telegram no reintenta en loop
+  }
+});
+
+// Botón "Conectar bot de Telegram" de la página: le dice a Telegram adónde mandar los mensajes
+app.post('/api/telegram/conectar', async (req, res) => {
+  try {
+    const falta = ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'CRON_SECRET'].filter((k) => !process.env[k]);
+    if (falta.length) return res.status(400).json({ error: `Falta cargar en Vercel: ${falta.join(', ')}` });
+    const url = `https://${req.get('x-forwarded-host') || req.get('host')}/api/telegram`;
+    await telegram('setWebhook', { url, secret_token: process.env.CRON_SECRET, allowed_updates: ['message'] });
+    await telegram('sendMessage', { chat_id: process.env.TELEGRAM_CHAT_ID, text: '🤝 Listo, estoy conectado.\n' + AYUDA });
+    res.json({ ok: true, url });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
