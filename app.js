@@ -99,6 +99,9 @@ app.get(['/', '/index.html'], (_, res) => res.type('html').send(PAGINA));
 const CLAVE = process.env.APP_PASSWORD || '';
 const iguales = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 app.use('/api', (req, res, next) => {
+  // Vercel Cron llama a /api/avisos con "Authorization: Bearer CRON_SECRET"
+  const cron = process.env.CRON_SECRET;
+  if (cron && req.path === '/avisos' && iguales(String(req.get('authorization') || ''), `Bearer ${cron}`)) return next();
   if (!CLAVE) return res.status(500).json({ error: 'Falta configurar APP_PASSWORD' });
   if (!iguales(String(req.get('x-clave') || ''), CLAVE)) return res.status(401).json({ error: 'Contraseña incorrecta' });
   next();
@@ -132,6 +135,52 @@ app.post('/api/facturas/:fila/estado', async (req, res) => {
     await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `${HOJA}!M${fila}`,
       valueInputOption: 'RAW', requestBody: { values: [[estado]] } });
     res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+
+// ---------- Aviso por WhatsApp (Twilio) ----------
+const pesos = (n) => '$' + Number(n || 0).toLocaleString('es-AR', { maximumFractionDigits: 0 });
+const hoyAR = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
+const diasHasta = (f) => Math.round((Date.parse(f) - Date.parse(hoyAR())) / 864e5);
+const ddmm = (f) => { const [, m, d] = String(f).split('-'); return `${d}/${m}`; };
+
+function armarAviso(facturas, dias = 7) {
+  const pend = facturas.filter((f) => f.Estado !== 'Pagada' && /^\d{4}-\d{2}-\d{2}$/.test(String(f.Vencimiento)));
+  const vencidas = pend.filter((f) => diasHasta(f.Vencimiento) < 0);
+  const pronto = pend.filter((f) => { const d = diasHasta(f.Vencimiento); return d >= 0 && d <= dias; })
+    .sort((a, b) => String(a.Vencimiento).localeCompare(String(b.Vencimiento)));
+  if (!vencidas.length && !pronto.length) return { hayAlgo: false, texto: `✅ Nada vence en los próximos ${dias} días.` };
+  const linea = (f) => `• ${f.Proveedor}: ${pesos(f.Total)} (${ddmm(f.Vencimiento)})`;
+  const cuando = (f) => { const d = diasHasta(f.Vencimiento); return d === 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`; };
+  let t = '📋 *Facturas por pagar*\n';
+  if (pronto.length) t += `\n*Vencen pronto*\n${pronto.map((f) => `${linea(f)} vence ${cuando(f)}`).join('\n')}\n`;
+  if (vencidas.length) t += `\n⚠️ *Vencidas*\n${vencidas.map(linea).join('\n')}\n`;
+  const total = [...pronto, ...vencidas].reduce((a, f) => a + Number(f.Total || 0), 0);
+  t += `\nTotal a cubrir: *${pesos(total)}*`;
+  return { hayAlgo: true, texto: t };
+}
+
+async function mandarWhatsApp(texto) {
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_WHATSAPP_FROM: from, AVISO_WHATSAPP_TO: to } = process.env;
+  if (!sid || !token || !from || !to) throw new Error('Faltan las variables de Twilio');
+  const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+    method: 'POST',
+    headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
+    body: new URLSearchParams({ From: `whatsapp:${from.replace('whatsapp:', '')}`, To: `whatsapp:${to.replace('whatsapp:', '')}`, Body: texto }),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.message || 'Twilio rechazó el mensaje');
+  return j.sid;
+}
+
+// GET: lo llama Vercel Cron cada mañana (solo manda si hay algo). POST: el botón de la página (manda siempre).
+app.all('/api/avisos', async (req, res) => {
+  try {
+    const aviso = armarAviso(await leerFacturas());
+    if (req.method === 'GET' && !aviso.hayAlgo) return res.json({ ok: true, enviado: false, texto: aviso.texto });
+    await mandarWhatsApp(aviso.texto);
+    res.json({ ok: true, enviado: true, texto: aviso.texto });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
