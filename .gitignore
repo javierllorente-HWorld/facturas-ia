@@ -1,5 +1,11 @@
-node_modules
+# Dependencias
+node_modules/
+
+# Claves: nunca al repo
 .env
+.env.*
+!.env.example
 credencial*.json
-*.json.bak
-.vercel
+
+# Vercel
+.vercel/

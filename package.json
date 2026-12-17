@@ -1,8 +1,15 @@
 {
   "name": "facturas-ia",
   "version": "1.0.0",
+  "description": "Facturas que se cargan solas: Claude lee la factura, la guarda en Google Sheets y avisa los vencimientos por Telegram.",
   "type": "module",
-  "scripts": { "start": "node server.js" },
+  "main": "server.js",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "prestart": "node scripts/generar-pagina.mjs",
+    "start": "node server.js",
+    "build": "node scripts/generar-pagina.mjs"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.40.0",
     "dotenv": "^16.4.5",
