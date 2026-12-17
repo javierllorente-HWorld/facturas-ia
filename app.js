@@ -5,6 +5,7 @@ import express from 'express';
 import multer from 'multer';
 import Anthropic from '@anthropic-ai/sdk';
 import { google } from 'googleapis';
+import PAGINA from './pagina.js';
 
 // ---------- Google Sheets ----------
 // Acepta credenciales-google.json o credencial-google.json
@@ -92,7 +93,7 @@ const app = express();
 const subir = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024 } }); // Vercel acepta hasta ~4,5 MB
 const TIPOS = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 app.use(express.json());
-app.use(express.static('public'));
+app.get(['/', '/index.html'], (_, res) => res.type('html').send(PAGINA));
 
 // Contraseña: todas las rutas /api piden el header x-clave
 const CLAVE = process.env.APP_PASSWORD || '';
