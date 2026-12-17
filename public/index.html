@@ -67,7 +67,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <header class="band"><div class="wrap">
   <h1>Facturas que se cargan solas</h1>
   <p class="lead">Subí la foto o el PDF de una factura. La IA lee proveedor, montos y vencimiento, y lo agrega a tu Google Sheet.</p>
-  <div class="acc"><a class="btn" id="hoja" href="#" target="_blank" rel="noopener" hidden>Abrir planilla ↗</a><button class="btn alt" id="wa" type="button" hidden>Mandarme el aviso por WhatsApp</button></div>
+  <div class="acc"><a class="btn" id="hoja" href="#" target="_blank" rel="noopener" hidden>Abrir planilla ↗</a><button class="btn alt" id="wa" type="button" hidden>Mandarme el aviso</button></div>
   <p class="note" id="wamsg" aria-live="polite"></p>
   <p class="note" id="demo" hidden>Modo ejemplo: el servidor no está corriendo, así que ves datos de muestra.</p>
 
@@ -146,7 +146,7 @@ function pintar(){
 }
 $('wa').onclick=async()=>{const b=$('wa');b.disabled=true;$('wamsg').textContent='Mandando…';
   try{const r=await api('/api/avisos',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error);
-    $('wamsg').textContent='Enviado a tu WhatsApp ✓\n\n'+j.texto.replace(/\*/g,'')}
+    $('wamsg').textContent=`Enviado por ${j.canal} ✓`+(j.canal==='Telegram'?`  (tu chat: ${j.chat})`:'')+'\n\n'+j.texto.replace(/\*/g,'')}
   catch(err){$('wamsg').textContent='No se pudo mandar: '+err.message}
   b.disabled=false};
 $('rows').onclick=async e=>{const b=e.target.closest('[data-f]');if(!b)return;const fila=+b.dataset.f;

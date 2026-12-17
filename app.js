@@ -150,7 +150,7 @@ function armarAviso(facturas, dias = 7) {
   const vencidas = pend.filter((f) => diasHasta(f.Vencimiento) < 0);
   const pronto = pend.filter((f) => { const d = diasHasta(f.Vencimiento); return d >= 0 && d <= dias; })
     .sort((a, b) => String(a.Vencimiento).localeCompare(String(b.Vencimiento)));
-  if (!vencidas.length && !pronto.length) return { hayAlgo: false, texto: `✅ Nada vence en los próximos ${dias} días.` };
+  if (!vencidas.length && !pronto.length) return { hayAlgo: false, texto: `✅ Nada vence en los próximos ${dias} días.`, resumen: `nada vence en los próximos ${dias} días`, total: '$0' };
   const linea = (f) => `• ${f.Proveedor}: ${pesos(f.Total)} (${ddmm(f.Vencimiento)})`;
   const cuando = (f) => { const d = diasHasta(f.Vencimiento); return d === 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`; };
   let t = '📋 *Facturas por pagar*\n';
@@ -158,20 +158,62 @@ function armarAviso(facturas, dias = 7) {
   if (vencidas.length) t += `\n⚠️ *Vencidas*\n${vencidas.map(linea).join('\n')}\n`;
   const total = [...pronto, ...vencidas].reduce((a, f) => a + Number(f.Total || 0), 0);
   t += `\nTotal a cubrir: *${pesos(total)}*`;
-  return { hayAlgo: true, texto: t };
+  const partes = [];
+  if (pronto.length) partes.push(`${pronto.length} ${pronto.length === 1 ? 'factura vence' : 'facturas vencen'} esta semana (la primera: ${pronto[0].Proveedor}, ${cuando(pronto[0])})`);
+  if (vencidas.length) partes.push(`${vencidas.length} ${vencidas.length === 1 ? 'está vencida' : 'están vencidas'}`);
+  return { hayAlgo: true, texto: t, resumen: partes.join(' y '), total: pesos(total) };
 }
 
-async function mandarWhatsApp(texto) {
-  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_WHATSAPP_FROM: from, AVISO_WHATSAPP_TO: to } = process.env;
-  if (!sid || !token || !from || !to) throw new Error('Faltan las variables de Twilio');
+async function twilio(params) {
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token } = process.env;
   const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
     method: 'POST',
     headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
-    body: new URLSearchParams({ From: `whatsapp:${from.replace('whatsapp:', '')}`, To: `whatsapp:${to.replace('whatsapp:', '')}`, Body: texto }),
+    body: new URLSearchParams(params),
   });
   const j = await r.json();
   if (!r.ok) throw new Error(j.message || 'Twilio rechazó el mensaje');
   return j.sid;
+}
+
+// Primero intenta texto libre. Si el número de Twilio exige plantilla (ContentSid),
+// usa la plantilla de TWILIO_CONTENT_SID con {{1}} = resumen y {{2}} = total.
+async function mandarWhatsApp(aviso) {
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_WHATSAPP_FROM: from, AVISO_WHATSAPP_TO: to, TWILIO_CONTENT_SID: plantilla } = process.env;
+  if (!sid || !token || !from || !to) throw new Error('Faltan las variables de Twilio');
+  const base = { From: `whatsapp:${from.replace('whatsapp:', '')}`, To: `whatsapp:${to.replace('whatsapp:', '')}` };
+  try {
+    return await twilio({ ...base, Body: aviso.texto });
+  } catch (e) {
+    if (!plantilla) throw new Error(`${e.message}. Este número pide plantilla: cargá TWILIO_CONTENT_SID en Vercel.`);
+    return twilio({ ...base, ContentSid: plantilla, ContentVariables: JSON.stringify({ 1: aviso.resumen, 2: aviso.total }) });
+  }
+}
+
+
+// ---------- Aviso por Telegram (gratis) ----------
+const escHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+async function telegram(metodo, datos) {
+  const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${metodo}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos || {}),
+  });
+  const j = await r.json();
+  if (!j.ok) throw new Error(`Telegram: ${j.description || 'error'}`);
+  return j.result;
+}
+async function mandarTelegram(aviso) {
+  let chat = process.env.TELEGRAM_CHAT_ID;
+  if (!chat) {
+    // Sin chat cargado: toma el último chat que le escribió al bot
+    const ups = await telegram('getUpdates', {});
+    const m = [...ups].reverse().map((u) => u.message || u.edited_message).find(Boolean);
+    if (!m) throw new Error('Mandale cualquier mensaje a tu bot en Telegram y probá de nuevo');
+    chat = String(m.chat.id);
+  }
+  // *negrita* estilo WhatsApp -> <b>negrita</b>
+  const html = escHtml(aviso.texto).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
+  await telegram('sendMessage', { chat_id: chat, text: html, parse_mode: 'HTML' });
+  return chat;
 }
 
 // GET: lo llama Vercel Cron cada mañana (solo manda si hay algo). POST: el botón de la página (manda siempre).
@@ -179,8 +221,10 @@ app.all('/api/avisos', async (req, res) => {
   try {
     const aviso = armarAviso(await leerFacturas());
     if (req.method === 'GET' && !aviso.hayAlgo) return res.json({ ok: true, enviado: false, texto: aviso.texto });
-    await mandarWhatsApp(aviso.texto);
-    res.json({ ok: true, enviado: true, texto: aviso.texto });
+    let canal, chat;
+    if (process.env.TELEGRAM_BOT_TOKEN) { chat = await mandarTelegram(aviso); canal = 'Telegram'; }
+    else { await mandarWhatsApp(aviso); canal = 'WhatsApp'; }
+    res.json({ ok: true, enviado: true, canal, chat, texto: aviso.texto });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
