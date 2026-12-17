@@ -104,6 +104,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.get('/api/ping', (_, res) => res.json({ ok: true }));
+app.get('/api/config', (_, res) => res.json({ planilla: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit` }));
 
 app.get('/api/facturas', async (_, res) => {
   try { res.json(await leerFacturas()); } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }

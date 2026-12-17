@@ -24,6 +24,7 @@ h2{font-size:20px;margin:0 0 12px}
 .drop b{font-size:20px;display:block}
 .drop small{color:var(--mute);display:block;margin-top:4px}
 .btn{font:700 15px Archivo,sans-serif;background:var(--ink);color:var(--bg);border:0;border-radius:999px;padding:12px 20px;min-height:44px;cursor:pointer;margin-top:12px}
+.btn{display:inline-block;text-decoration:none}
 .btn.s{background:transparent;color:var(--ink);border:1.5px solid var(--line);padding:6px 12px;min-height:36px;font-size:13px;margin:0}
 button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .res{margin-top:14px;border-left:4px solid var(--ok);background:var(--soft);padding:12px 14px;border-radius:0 10px 10px 0;font-size:15px}
@@ -63,6 +64,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <header class="band"><div class="wrap">
   <h1>Facturas que se cargan solas</h1>
   <p class="lead">Subí la foto o el PDF de una factura. La IA lee proveedor, montos y vencimiento, y lo agrega a tu Google Sheet.</p>
+  <a class="btn" id="hoja" href="#" target="_blank" rel="noopener" hidden>Abrir planilla ↗</a>
   <p class="note" id="demo" hidden>Modo ejemplo: el servidor no está corriendo, así que ves datos de muestra.</p>
 
   <div class="top">
@@ -121,6 +123,7 @@ async function cargar(){
   if(r&&r.ok){datos=await r.json();demo=false}
   else{datos=MUESTRA;demo=true;if(r)$('demo').textContent='No pude leer la planilla ('+r.status+'). Te muestro datos de ejemplo.'}
   $('demo').hidden=!demo;pintar();
+  if(!demo)api('/api/config').then(r=>r.ok&&r.json()).then(c=>{if(c&&c.planilla){$('hoja').href=c.planilla;$('hoja').hidden=false}}).catch(()=>{});
 }
 function pintar(){
   const pend=datos.filter(f=>f.Estado!=='Pagada'&&f.Moneda!=='USD');
