@@ -25,11 +25,28 @@ async function prepararHoja() {
     await sheets.spreadsheets.batchUpdate({ spreadsheetId: SHEET_ID,
       requestBody: { requests: [{ addSheet: { properties: { title: HOJA } } }] } });
   }
+  if (!meta.data.sheets.some((s) => s.properties.title === 'Config')) {
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: SHEET_ID,
+      requestBody: { requests: [{ addSheet: { properties: { title: 'Config' } } }] } });
+  }
   const r = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${HOJA}!A1:N1` });
   if (!r.data.values?.length) {
     await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `${HOJA}!A1`,
       valueInputOption: 'RAW', requestBody: { values: [COLS] } });
   }
+}
+
+// El chat de Telegram del dueño se guarda solo en la pestaña Config de la planilla
+async function chatGuardado() {
+  await hojaLista();
+  const r = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: 'Config!A1:B1' });
+  const [k, v] = r.data.values?.[0] || [];
+  return k === 'telegram_chat' && v ? String(v) : null;
+}
+async function guardarChat(id) {
+  await hojaLista();
+  await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: 'Config!A1',
+    valueInputOption: 'RAW', requestBody: { values: [['telegram_chat', String(id)]] } });
 }
 
 let lista;
@@ -208,14 +225,8 @@ async function telegram(metodo, datos) {
   return j.result;
 }
 async function mandarTelegram(aviso) {
-  let chat = process.env.TELEGRAM_CHAT_ID;
-  if (!chat) {
-    // Sin chat cargado: toma el último chat que le escribió al bot
-    const ups = await telegram('getUpdates', {});
-    const m = [...ups].reverse().map((u) => u.message || u.edited_message).find(Boolean);
-    if (!m) throw new Error('Mandale cualquier mensaje a tu bot en Telegram y probá de nuevo');
-    chat = String(m.chat.id);
-  }
+  const chat = await chatGuardado();
+  if (!chat) throw new Error('Primero tocá "Conectar bot de Telegram" y después mandale un hola al bot');
   // *negrita* estilo WhatsApp -> <b>negrita</b>
   const html = escHtml(aviso.texto).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
   await telegram('sendMessage', { chat_id: chat, text: html, parse_mode: 'HTML' });
@@ -242,9 +253,16 @@ app.post('/api/telegram', async (req, res) => {
   const chat = m?.chat?.id;
   try {
     if (!m) return res.sendStatus(200);
-    // Solo responde a tu chat, para que nadie más gaste tu crédito
-    if (String(chat) !== String(process.env.TELEGRAM_CHAT_ID)) return res.sendStatus(200);
     const responder = (text) => telegram('sendMessage', { chat_id: chat, text, parse_mode: 'HTML' });
+    // El primer chat que le escribe al bot queda como dueño. Después, solo responde a ese chat
+    // (así nadie más gasta tu crédito). Para cambiarlo, borrá la fila de la pestaña Config.
+    const dueno = await chatGuardado();
+    if (!dueno) {
+      await guardarChat(chat);
+      await responder('✅ Listo, quedaste registrado. Desde ahora los avisos te llegan acá.\n\n' + escHtml(AYUDA));
+      return res.sendStatus(200);
+    }
+    if (String(chat) !== dueno) return res.sendStatus(200);
 
     let fileId, mimetype, nombre;
     if (m.photo?.length) { fileId = m.photo[m.photo.length - 1].file_id; mimetype = 'image/jpeg'; nombre = 'foto-telegram.jpg'; }
@@ -286,12 +304,14 @@ app.post('/api/telegram', async (req, res) => {
 // Botón "Conectar bot de Telegram" de la página: le dice a Telegram adónde mandar los mensajes
 app.post('/api/telegram/conectar', async (req, res) => {
   try {
-    const falta = ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'CRON_SECRET'].filter((k) => !process.env[k]);
+    const falta = ['TELEGRAM_BOT_TOKEN', 'CRON_SECRET'].filter((k) => !process.env[k]);
     if (falta.length) return res.status(400).json({ error: `Falta cargar en Vercel: ${falta.join(', ')}` });
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(process.env.CRON_SECRET)) return res.status(400).json({ error: 'CRON_SECRET solo puede tener letras, números, - y _' });
     const url = `https://${req.get('x-forwarded-host') || req.get('host')}/api/telegram`;
-    await telegram('setWebhook', { url, secret_token: process.env.CRON_SECRET, allowed_updates: ['message'] });
-    await telegram('sendMessage', { chat_id: process.env.TELEGRAM_CHAT_ID, text: '🤝 Listo, estoy conectado.\n' + AYUDA });
-    res.json({ ok: true, url });
+    await telegram('setWebhook', { url, secret_token: process.env.CRON_SECRET, allowed_updates: ['message'], drop_pending_updates: true });
+    const chat = await chatGuardado();
+    if (chat) await telegram('sendMessage', { chat_id: chat, text: '🤝 Listo, estoy conectado.\n' + AYUDA }).catch(() => {});
+    res.json({ ok: true, registrado: Boolean(chat) });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 

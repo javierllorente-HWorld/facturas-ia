@@ -146,12 +146,12 @@ function pintar(){
 }
 $('wa').onclick=async()=>{const b=$('wa');b.disabled=true;$('wamsg').textContent='Mandando…';
   try{const r=await api('/api/avisos',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error);
-    $('wamsg').textContent=`Enviado por ${j.canal} ✓`+(j.canal==='Telegram'?`  (tu chat: ${j.chat})`:'')+'\n\n'+j.texto.replace(/\*/g,'')}
+    $('wamsg').textContent=`Enviado por ${j.canal} ✓`+'\n\n'+j.texto.replace(/\*/g,'')}
   catch(err){$('wamsg').textContent='No se pudo mandar: '+err.message}
   b.disabled=false};
 $('tg').onclick=async()=>{const b=$('tg');b.disabled=true;$('wamsg').textContent='Conectando el bot…';
   try{const r=await api('/api/telegram/conectar',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.error);
-    $('wamsg').textContent='Bot conectado ✓ Mandale una foto de una factura por Telegram.'}
+    $('wamsg').textContent=j.registrado?'Bot conectado ✓ Mandale una foto de una factura por Telegram.':'Bot conectado ✓ Ahora mandale un "hola" al bot en Telegram para registrarte. Después, mandale la foto de una factura.'}
   catch(err){$('wamsg').textContent='No se pudo conectar: '+err.message}
   b.disabled=false};
 $('rows').onclick=async e=>{const b=e.target.closest('[data-f]');if(!b)return;const fila=+b.dataset.f;
